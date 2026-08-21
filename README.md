@@ -46,6 +46,7 @@ Why Win64 only:
    ```
 2. Regenerate project files (right-click `.uproject` → **Generate Visual Studio project files**)
 3. Rebuild. The plugin is `EnabledByDefault: true` and registers itself automatically.
+4. Add these to your project's `Config/DefaultEngine.ini` under `[/Script/Engine.RendererSettings]` (see **Required Project Settings** below) — the plugin can create the passthrough layer correctly and still render solid black without them.
 
 Or as a git submodule:
 ```bash
@@ -53,11 +54,44 @@ cd YourProject/Plugins
 git submodule add https://github.com/AgileLens/ue-openxr-passthrough.git OpenXRPassthrough
 ```
 
+## Required Project Settings
+
+The plugin's compositor underlay does nothing visible unless your project's alpha actually survives
+to the swapchain. In `Config/DefaultEngine.ini`:
+
+```ini
+[/Script/Engine.RendererSettings]
+r.PostProcessing.PropagateAlpha=1
+
+[/Script/OpenXRHMD.OpenXRHMDSettings]
+xr.OpenXRInvertAlpha=False
+```
+
+`r.PostProcessing.PropagateAlpha` is the desktop/D3D post-process path's alpha-propagation flag —
+**`r.Mobile.PropagateAlpha` alone (the Android-path equivalent) does not cover PCVR.** Without it, the
+post-process pipeline collapses alpha back to opaque after tonemapping: the plugin logs `Passthrough
+CREATED and RUNNING` and the composition layer is genuinely there, but every pixel renders solid black
+anyway because none of your scene's alpha ever reaches the compositor.
+
+**Do not force-pin `xr.OpenXREnvironmentBlendMode`** (e.g. to `3`/AlphaBlend) in `DefaultEngine.ini` or
+a device profile. The plugin auto-negotiates PCVR vs standalone by reading the runtime's *actual*
+supported blend modes — pinning the requested mode overrides that and makes every `xrEndFrame` call
+fail with `XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED` on Quest Link (which only ever reports
+`OPAQUE`). Leave the CVar unset and let it auto-negotiate.
+
 ## Usage
 
 Once installed, passthrough activates automatically when the OpenXR session starts on PCVR. No Blueprint wiring needed for the base case.
 
-### Runtime toggle (optional)
+### Runtime toggle
+
+Blueprint-callable out of the box — no wrapper needed. `UOpenXRPassthroughBPLibrary` exposes:
+
+- `Set Passthrough Enabled (bool)` — pause/resume the compositor layer
+- `Is Passthrough Enabled` — currently running?
+- `Is Passthrough Available` — was `XR_FB_passthrough` resolved on this runtime?
+
+From C++:
 
 ```cpp
 #include "OpenXRPassthrough.h"
@@ -71,13 +105,27 @@ if (Module.IsPassthroughAvailable()) { /* extension present */ }
 if (Module.IsPassthroughEnabled())   { /* currently running */ }
 ```
 
-To expose this to Blueprints, wrap the module calls in a `UBlueprintFunctionLibrary` in your project.
+All three are no-ops (return false) on platforms where this plugin's module doesn't run (standalone
+Quest, SteamVR, etc.) — safe to call unconditionally from shared Blueprints.
+
+**Blueprint toggle recipe** — a self-contained flip-flop, no project-specific setup required:
+
+```
+CustomEvent "TogglePassthrough"
+  -> FlipFlop
+       A/B (exec) -> Set Passthrough Enabled (Enable = Is A)
+```
+
+Wire both `A` and `B` exec outputs into the same `Set Passthrough Enabled` call, and feed its `Enable`
+pin from FlipFlop's `Is A` output — each call flips the current state. If your project also has scene
+geometry it hides/shows for passthrough (a full-screen backdrop, a "PassthroughVisible" actor tag,
+etc.), drive that from the same `Is A` bool so everything switches in lockstep.
 
 ### Scene transparency
 
 For scene geometry to composite correctly over passthrough, your materials/scene must output **alpha = 0 where you want passthrough to show through** (UE's convention). The plugin handles the alpha inversion needed for Quest Link at the compositor level. You just need to make sure your background/sky/masked surfaces write zero alpha.
 
-
+**Included material:** `Content/Content/Materials/M_PassthroughAlpha` (+ instances `MI_PassthroughAlpha_01/02/03`) ships with the plugin — a self-contained `BLEND_AlphaHoldout` material (no external texture/asset dependencies). Assign it to any mesh and that mesh shows real-world passthrough wherever it's visible, regardless of what's behind it in the scene. `AlphaHoldout` is a first-class UE blend mode built for exactly this ("punch a hole" compositing) — more robust than a hand-rolled translucent/alpha=0 material, since it sidesteps the post-process alpha-propagation edge cases above entirely.
 
 ## Things to Try
 
@@ -92,6 +140,8 @@ For scene geometry to composite correctly over passthrough, your materials/scene
    Wrap in a `UBlueprintFunctionLibrary` to expose to Blueprints.
 4. **Verify standalone Quest behavior:** Package for Android and run on-device — confirm the plugin does nothing. Standalone headsets support `XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND` natively, so this plugin's code is excluded from non-Win64 builds entirely via `PlatformAllowList`.
 5. **Read the source:** Open `Source/OpenXRPassthrough/Private/OpenXRPassthrough.cpp` (~500 lines). The `AddCompositionLayerProvider` method is the core — it inserts the `XR_FB_passthrough` underlay and sets alpha-blend flags on the projection layer each frame.
+6. **Punch a hole in a mesh:** Drop any static mesh into your level and assign `M_PassthroughAlpha` (ships with the plugin, see **Scene transparency** below) — it shows real-world passthrough through that mesh regardless of what's behind it, using UE's `BLEND_AlphaHoldout` mode.
+7. **Wire the runtime toggle:** Add the FlipFlop recipe under **Runtime toggle** above to a hand-menu button or input action — confirm passthrough pauses/resumes live without restarting the session.
 
 ## How It Works (For the Curious)
 
