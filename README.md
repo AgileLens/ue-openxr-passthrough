@@ -125,7 +125,7 @@ etc.), drive that from the same `Is A` bool so everything switches in lockstep.
 
 For scene geometry to composite correctly over passthrough, your materials/scene must output **alpha = 0 where you want passthrough to show through** (UE's convention). The plugin handles the alpha inversion needed for Quest Link at the compositor level. You just need to make sure your background/sky/masked surfaces write zero alpha.
 
-**Included material:** `Content/Content/Materials/M_PassthroughAlpha` (+ instances `MI_PassthroughAlpha_01/02/03`) ships with the plugin — a self-contained `BLEND_AlphaHoldout` material (no external texture/asset dependencies). Assign it to any mesh and that mesh shows real-world passthrough wherever it's visible, regardless of what's behind it in the scene. `AlphaHoldout` is a first-class UE blend mode built for exactly this ("punch a hole" compositing) — more robust than a hand-rolled translucent/alpha=0 material, since it sidesteps the post-process alpha-propagation edge cases above entirely.
+**Included material:** `Content/Materials/M_PassthroughAlpha` (+ instances `MI_PassthroughAlpha_01/02/03`) ships with the plugin — a self-contained `BLEND_AlphaHoldout` material (no external texture/asset dependencies). Assign it to any mesh and that mesh shows real-world passthrough wherever it's visible, regardless of what's behind it in the scene. `AlphaHoldout` is a first-class UE blend mode built for exactly this ("punch a hole" compositing) — more robust than a hand-rolled translucent/alpha=0 material, since it sidesteps the post-process alpha-propagation edge cases above entirely.
 
 ## Things to Try
 
